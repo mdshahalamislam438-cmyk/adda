@@ -1,0 +1,96 @@
+<!doctype html><html lang="bn"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>আড্ডা</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:'Hind Siliguri',system-ui,sans-serif;background:#eef5f4;color:#102a2a;height:100dvh;display:flex;flex-direction:column}
+section{flex:1;display:flex;flex-direction:column;min-height:0}[hidden]{display:none!important}
+header{background:#0b6e69;color:#fff;padding:12px;display:flex;gap:8px;align-items:center}header b{flex:1}
+input,button{font:inherit;padding:11px;border-radius:8px;border:1px solid #b5cecc}button{background:#0b6e69;color:#fff;border-color:#fff6}
+.box{padding:16px;display:flex;flex-direction:column;gap:10px}.row{display:flex;gap:8px;padding:10px}.row input{flex:1;min-width:0}
+.list{flex:1;overflow:auto;padding:8px;display:flex;flex-direction:column;gap:6px}.c{background:#fff;color:inherit;text-align:left;border:0}
+.m{background:#fff;padding:8px 12px;border-radius:12px;max-width:80%;align-self:flex-start;overflow-wrap:anywhere}.m.me{align-self:flex-end;background:#ffe3a3}
+#call{position:fixed;inset:0;background:#062b29;color:#fff;display:flex;flex-direction:column}video{width:100%;flex:1;min-height:0}#gcall{position:fixed;inset:0;background:#062b29;color:#fff;display:flex;flex-direction:column}#grid{flex:1;overflow:auto;display:grid;grid-template-columns:1fr 1fr;grid-auto-rows:40%;gap:4px}#grid video{height:100%;object-fit:cover}#mine{flex:.4}#call .row{justify-content:center}
+.admin{text-align:center;margin:0;padding:10px;font-size:14px}
+</style>
+<section id="auth"><header><b>আড্ডা</b></header><div class="box">
+<input id="phone" placeholder="মোবাইল নাম্বার (01XXXXXXXXX)" inputmode="numeric"><input id="nm" placeholder="নাম (নতুন অ্যাকাউন্টে)"><input id="pw" type="password" placeholder="পাসওয়ার্ড">
+<button id="login">লগইন</button><button id="reg">নতুন অ্যাকাউন্ট খুলুন</button></div><p class="admin">অ্যাডমিন: Md Shahalam Islam<br>যেকোনো সমস্যার জন্য যোগাযোগ করুন: <a href="tel:01962773918">01962773918</a></p></section>
+<section id="home" hidden><header><b id="who"></b><button id="out">লগআউট</button></header>
+<div class="row"><input id="num" placeholder="বন্ধুর নাম্বার" inputmode="numeric"><button id="add">অ্যাড করুন</button></div><div class="row"><input id="gname" placeholder="নতুন গ্রুপের নাম"><button id="gmake">গ্রুপ খুলুন</button></div><div class="list" id="friends"></div><p class="admin">অ্যাডমিন: Md Shahalam Islam<br>যেকোনো সমস্যার জন্য যোগাযোগ করুন: <a href="tel:01962773918">01962773918</a></p></section>
+<section id="chat" hidden><header><button id="back">ফিরুন</button><b id="peer"></b><button id="member">সদস্য যোগ</button><button id="audio">অডিও</button><button id="vid">ভিডিও</button></header>
+<div class="list" id="msgs"></div><div class="row"><input id="text" placeholder="মেসেজ লিখুন"><button id="send">পাঠান</button></div></section>
+<div id="call" hidden><div class="box" id="status"></div><video id="theirs" autoplay playsinline></video><video id="mine" autoplay playsinline muted></video>
+<div class="row"><button id="accept">রিসিভ</button><button id="end">কেটে দিন</button></div></div>
+<div id="gcall" hidden><div class="box">গ্রুপ কল</div><div id="grid"></div><div class="row"><button id="gend">কল থেকে বের হন</button></div></div>
+<script src="/socket.io/socket.io.js"></script>
+<script>
+const $=id=>document.getElementById(id),s=io();
+let me,peer,friends=[],groups=[],pc,stream,other,offer,ice=[];
+const show=id=>['auth','home','chat'].forEach(x=>$(x).hidden=x!==id);
+const done=r=>{if(r.error){localStorage.removeItem('u');show('auth');return alert(r.error)}me=r;localStorage.setItem('u',JSON.stringify(r));$('who').textContent=r.name+' ('+r.phone+')';show('home');peer=null;load()};
+s.on('connect',()=>{const u=JSON.parse(localStorage.getItem('u'));u&&s.emit('resume',u,done)});
+$('login').onclick=()=>s.emit('login',{phone:$('phone').value,pass:$('pw').value},done);
+$('reg').onclick=()=>s.emit('register',{phone:$('phone').value,name:$('nm').value,pass:$('pw').value},done);
+$('out').onclick=()=>{localStorage.removeItem('u');location.reload()};
+const row=(text,id)=>{const b=document.createElement('button');b.className='c';b.textContent=text;b.onclick=()=>open_(id);return b};
+const load=()=>s.emit('contacts',{},r=>{friends=r.friends;groups=r.groups;$('friends').replaceChildren(...groups.map(g=>row('👥 '+g.name+' ('+g.count+' জন)',g.id)),...friends.map(f=>row((f.online?'🟢 ':'⚪ ')+f.name+' — '+f.phone,f.phone)))});
+$('gmake').onclick=()=>s.emit('gcreate',{name:$('gname').value},r=>{if(r.error)return alert(r.error);$('gname').value=''});
+$('member').onclick=()=>{const phone=prompt('সদস্যের নাম্বার দিন');phone&&s.emit('gadd',{id:peer,phone:phone.trim()},r=>alert(r.error||'সদস্য যোগ হয়েছে'))};
+s.on('refresh',load);
+$('add').onclick=()=>s.emit('add',{phone:$('num').value},r=>{if(r.error)return alert(r.error);$('num').value='';load()});
+const name_=p=>friends.find(f=>f.phone===p)?.name||groups.find(g=>g.id===p)?.name||p;
+const bubble=m=>{const d=document.createElement('div');d.className='m'+(m.from===me.phone?' me':'');d.textContent=(m.group&&m.from!==me.phone?m.name+': ':'')+m.text;$('msgs').append(d);d.scrollIntoView()};
+function open_(p){peer=p;const g=groups.find(x=>x.id===p);$('member').hidden=g?.owner!==me.phone;show('chat');$('peer').textContent=name_(p);$('msgs').replaceChildren();s.emit('history',{phone:p},l=>l.forEach(bubble))}
+$('back').onclick=()=>{peer=null;show('home')};
+$('send').onclick=()=>{const text=$('text').value.trim();if(text){s.emit('msg',{to:peer,text});$('text').value=''}};
+$('text').onkeydown=e=>e.key==='Enter'&&$('send').click();
+s.on('msg',m=>{if(peer===(m.group||m.from===me.phone?m.to:m.from))bubble(m);else if(m.from!==me.phone)alert((m.group||m.name)+' মেসেজ পাঠিয়েছে')});
+
+const sig=data=>s.emit('signal',{to:other,data});
+function ui(text,incoming){$('call').hidden=false;$('status').textContent=text;$('accept').hidden=!incoming}
+async function setup(video){
+  stream=await navigator.mediaDevices.getUserMedia({audio:true,video});$('mine').srcObject=stream;
+  pc=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]});
+  stream.getTracks().forEach(t=>pc.addTrack(t,stream));
+  pc.onicecandidate=e=>e.candidate&&sig({ice:e.candidate});
+  pc.ontrack=e=>$('theirs').srcObject=e.streams[0];
+}
+function end(){pc?.close();stream?.getTracks().forEach(t=>t.stop());pc=stream=other=offer=null;ice=[];$('call').hidden=true}
+async function start(video){other=peer;ui(name_(other)+' কে কল যাচ্ছে');try{await setup(video);await pc.setLocalDescription(await pc.createOffer());sig({sdp:pc.localDescription,video})}catch{end();alert('মাইক/ক্যামেরার অনুমতি দিন')}}
+const call=v=>groups.some(g=>g.id===peer)?join(peer,v):start(v);
+$('audio').onclick=()=>call(false);$('vid').onclick=()=>call(true);
+$('end').onclick=()=>{sig({bye:1});end()};
+$('accept').onclick=async()=>{ui(name_(other)+' এর সাথে কলে আছেন');try{await setup(offer.video);await pc.setRemoteDescription(offer.sdp);for(const c of ice)await pc.addIceCandidate(c);await pc.setLocalDescription(await pc.createAnswer());sig({sdp:pc.localDescription})}catch{$('end').click()}};
+s.on('signal',async({from,data})=>{
+  if(data.sdp?.type==='offer'){if(other||G)return s.emit('signal',{to:from,data:{bye:1}});other=from;offer=data;return ui(name_(from)+' কল করছে',true)}
+  if(from!==other)return;
+  if(data.bye)return end();
+  if(data.sdp){await pc.setRemoteDescription(data.sdp);for(const c of ice)await pc.addIceCandidate(c);ui(name_(other)+' এর সাথে কলে আছেন')}
+  if(data.ice){pc?.remoteDescription?pc.addIceCandidate(data.ice):ice.push(data.ice)}
+});
+let G=null;
+const vid=(stream,muted)=>{const v=document.createElement('video');v.autoplay=v.playsInline=true;v.muted=muted;v.srcObject=stream;$('grid').append(v);return v};
+const gsig=(to,data)=>s.emit('gsig',{to,data});
+function link(id){const c=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]}),p=G.peers[id]={c,ice:[],q:Promise.resolve(),v:vid(null,false)};
+  G.stream.getTracks().forEach(t=>c.addTrack(t,G.stream));c.onicecandidate=e=>e.candidate&&gsig(id,{ice:e.candidate});c.ontrack=e=>p.v.srcObject=e.streams[0];return p}
+const slim=c=>c.getSenders().forEach(x=>{if(x.track?.kind!=='video')return;const q=x.getParameters();if(q.encodings?.length){q.encodings[0].maxBitrate=100000;x.setParameters(q).catch(console.error)}});
+async function join(id,video){
+  if(G||other)return;const mine=G={peers:{}};$('gcall').hidden=false;
+  try{const st=await navigator.mediaDevices.getUserMedia({audio:true,video:video&&{width:240,height:180,frameRate:12}});if(G!==mine)return st.getTracks().forEach(t=>t.stop());mine.stream=st}
+  catch{leave();return alert('মাইক/ক্যামেরার অনুমতি দিন')}
+  vid(mine.stream,true);
+  s.emit('gjoin',{id},async r=>{if(r.error){leave();return alert(r.error)}
+    s.emit('gring',{video});
+    for(const x of r.peers){const p=link(x);await p.c.setLocalDescription(await p.c.createOffer());gsig(x,{sdp:p.c.localDescription})}});
+}
+function leave(){if(!G)return;s.emit('gleave');Object.values(G.peers).forEach(p=>p.c.close());G.stream?.getTracks().forEach(t=>t.stop());G=null;$('grid').replaceChildren();$('gcall').hidden=true}
+$('gend').onclick=leave;
+s.on('disconnect',leave);
+s.on('gring',r=>{if(!G&&!other&&confirm(r.name+' "'+r.group+'" গ্রুপে '+(r.video?'ভিডিও':'অডিও')+' কল করছে। যোগ দেবেন?'))join(r.id,r.video)});
+s.on('gleft',id=>{const p=G?.peers[id];if(p){p.c.close();p.v.remove();delete G.peers[id]}});
+s.on('gsig',({from,data})=>{if(!G?.stream)return;const p=G.peers[from]||link(from);
+  p.q=p.q.then(async()=>{
+    if(data.ice){p.c.remoteDescription?await p.c.addIceCandidate(data.ice):p.ice.push(data.ice);return}
+    await p.c.setRemoteDescription(data.sdp);for(const i of p.ice.splice(0))await p.c.addIceCandidate(i);
+    if(data.sdp.type==='offer'){await p.c.setLocalDescription(await p.c.createAnswer());gsig(from,{sdp:p.c.localDescription})}
+    slim(p.c)
+  }).catch(console.error)});
+</script></html>
