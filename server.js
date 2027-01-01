@@ -1,0 +1,56 @@
+const express=require('express'),http=require('http'),fs=require('fs'),crypto=require('crypto');
+const app=express(),server=http.createServer(app),io=require('socket.io')(server);
+app.get('/',(q,r)=>r.sendFile(__dirname+'/index.html'));
+let db={users:{},msgs:[]};
+try{db=JSON.parse(fs.readFileSync('data.json'))}catch{}
+db.groups=db.groups||{};
+const grp=(id,n)=>Object.hasOwn(db.groups,id)&&db.groups[id].members.includes(n)?db.groups[id]:null;
+const save=()=>fs.writeFileSync('data.json',JSON.stringify(db));
+const hash=(p,s)=>crypto.scryptSync(p,s,32).toString('hex');
+const get=n=>Object.hasOwn(db.users,n)?db.users[n]:null;
+const pub=n=>({phone:n,name:db.users[n].name,online:io.sockets.adapter.rooms.has(n)});
+const linked=(a,b)=>!!get(a)&&get(a).contacts.includes(b);
+
+io.on('connection',s=>{
+  let me=null,fails=0;
+  const on=(e,f)=>s.on(e,(d,cb)=>{if(typeof cb!=='function')cb=()=>{};try{f(d||{},cb)}catch{cb({error:'সমস্যা হয়েছে'})}});
+  const enter=(n,cb)=>{me=n;s.join(n);cb({token:db.users[n].token,phone:n,name:db.users[n].name});
+    db.users[n].contacts.forEach(c=>io.to(c).emit('refresh'))};
+  on('register',({phone,name,pass},cb)=>{
+    if(!/^01\d{9}$/.test(phone))return cb({error:'১১ সংখ্যার সঠিক নাম্বার দিন'});
+    if(get(phone))return cb({error:'এই নাম্বারে অ্যাকাউন্ট আছে'});
+    if(!name||String(pass).length<6)return cb({error:'নাম ও কমপক্ষে ৬ অক্ষরের পাসওয়ার্ড দিন'});
+    const salt=crypto.randomBytes(16).toString('hex');
+    db.users[phone]={name:String(name).slice(0,40),salt,pass:hash(String(pass),salt),token:crypto.randomBytes(24).toString('hex'),contacts:[]};
+    save();enter(phone,cb)});
+  on('login',({phone,pass},cb)=>{const u=get(phone);
+    if(++fails>8||!u||hash(String(pass),u.salt)!==u.pass)return cb({error:'নাম্বার বা পাসওয়ার্ড ভুল'});
+    enter(phone,cb)});
+  on('resume',({phone,token},cb)=>get(phone)?.token===token?enter(phone,cb):cb({error:'আবার লগইন করুন'}));
+  on('add',({phone},cb)=>{if(!me)return;
+    if(!get(phone)||phone===me)return cb({error:'এই নাম্বারে কেউ নেই'});
+    for(const[a,b]of[[me,phone],[phone,me]])if(!linked(a,b))db.users[a].contacts.push(b);
+    save();io.to(phone).emit('refresh');cb({})});
+  on('contacts',(_,cb)=>me&&cb({friends:db.users[me].contacts.map(pub),groups:Object.entries(db.groups).filter(([,g])=>g.members.includes(me)).map(([id,g])=>({id,name:g.name,count:g.members.length,owner:g.owner}))}));
+  on('gcreate',({name},cb)=>{if(!me||!String(name||'').trim())return cb({error:'গ্রুপের নাম দিন'});
+    db.groups['g'+crypto.randomBytes(8).toString('hex')]={name:String(name).slice(0,40),owner:me,members:[me]};save();io.to(me).emit('refresh');cb({})});
+  on('gadd',({id,phone},cb)=>{const g=me&&grp(id,me);
+    if(!g||g.owner!==me)return cb({error:'শুধু গ্রুপ খোলা ব্যক্তি সদস্য যোগ করতে পারবেন'});
+    if(!get(phone))return cb({error:'এই নাম্বারে অ্যাকাউন্ট নেই'});
+    if(!g.members.includes(phone))g.members.push(phone);save();io.to(g.members).emit('refresh');cb({})});
+  on('history',({phone},cb)=>me&&cb(db.msgs.filter(m=>grp(phone,me)?m.to===phone:(m.from===me&&m.to===phone)||(m.to===me&&m.from===phone)).slice(-100)));
+  on('msg',({to,text},cb)=>{const g=me&&grp(to,me);if(!me||!(g||linked(me,to))||!text)return;
+    const m={from:me,to,text:String(text).slice(0,2000),time:Date.now(),name:db.users[me].name,group:g?g.name:undefined};
+    db.msgs.push(m);save();io.to(g?g.members:[to,me]).emit('msg',m);cb({})});
+  on('signal',({to,data})=>{if(me&&linked(me,to))io.to(to).emit('signal',{from:me,data})});
+  const leave=()=>{const r='c'+s.data.call;if(!s.data.call)return;s.data.call=null;s.leave(r);io.to(r).emit('gleft',s.id)};
+  on('gjoin',({id},cb)=>{if(!me||!grp(id,me))return cb({error:'আপনি এই গ্রুপে নেই'});leave();
+    const peers=[...(io.sockets.adapter.rooms.get('c'+id)||[])];s.data.call=id;s.join('c'+id);cb({peers})});
+  on('gring',({video})=>{const id=s.data.call,g=me&&id&&grp(id,me);
+    if(g&&io.sockets.adapter.rooms.get('c'+id).size===1)io.to(g.members).except(me).emit('gring',{id,group:g.name,name:db.users[me].name,video})});
+  on('gleave',leave);
+  on('gsig',({to,data})=>{if(s.data.call&&io.sockets.sockets.get(to)?.data.call===s.data.call)io.to(to).emit('gsig',{from:s.id,data})});
+  s.on('disconnecting',leave);
+  s.on('disconnect',()=>me&&db.users[me].contacts.forEach(c=>io.to(c).emit('refresh')));
+});
+server.listen(process.env.PORT||3000,()=>console.log('http://localhost:'+(process.env.PORT||3000)));
